@@ -6,9 +6,10 @@
     <style>
         body { font-family: sans-serif; background: #f4f4f9; padding: 20px; }
         .card { background: white; padding: 20px; border-radius: 10px; box-shadow: 0 2px 10px rgba(0,0,0,0.1); max-width: 600px; margin: auto; }
-        .btn-box { display: flex; gap: 10px; margin-bottom: 15px; }
+        .btn-box { display: flex; gap: 10px; margin-bottom: 10px; }
         button { padding: 10px; border: none; border-radius: 5px; cursor: pointer; color: white; font-weight: bold; flex: 1; }
         .btn-in { background: #28a745; } .btn-out { background: #dc3545; }
+        .btn-manual { background: #17a2b8; margin-bottom: 15px; width: 100%; display: block; }
         .btn-exp { background: #007bff; margin-top: 10px; }
         .file-upload { margin-top: 10px; background: #6c757d; display: block; text-align: center; padding: 10px; border-radius: 5px; cursor: pointer; color: white; font-weight: bold; }
         .file-upload input { display: none; }
@@ -17,7 +18,7 @@
         .actions button { padding: 5px; font-size: 12px; margin-right: 3px; }
         
         .modal { display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; }
-        .modal-content { background: white; padding: 20px; border-radius: 8px; width: 300px; text-align: left; }
+        .modal-content { background: white; padding: 20px; border-radius: 8px; width: 320px; text-align: left; }
         .modal-content label { display: block; margin-top: 10px; font-size: 13px; font-weight: bold; }
         .modal-content select, .modal-content input { width: 100%; padding: 8px; margin-top: 5px; box-sizing: border-box; }
         .modal-buttons { margin-top: 15px; display: flex; gap: 10px; }
@@ -28,9 +29,10 @@
 <div class="card">
     <h2>Control de Asistencia Diario</h2>
     <div class="btn-box">
-        <button class="btn-in" onclick="registrar('INGRESO')">Marcar Ingreso</button>
-        <button class="btn-out" onclick="registrar('SALIDA')">Marcar Salida</button>
+        <button class="btn-in" onclick="registrar('INGRESO')">Marcar Ingreso Hoy</button>
+        <button class="btn-out" onclick="registrar('SALIDA')">Marcar Salida Hoy</button>
     </div>
+    <button class="btn-manual" onclick="abrirModalManual()">+ Agregar o Registrar Fecha Pasada</button>
 
     <table>
         <thead>
@@ -47,7 +49,7 @@
     </label>
 </div>
 
-<!-- Modal de Edición -->
+<!-- Modal de Edición Individual -->
 <div id="editModal" class="modal">
     <div class="modal-content">
         <h3 style="margin-top:0;">Editar Registro</h3>
@@ -69,14 +71,33 @@
     </div>
 </div>
 
+<!-- Modal de Registro Manual / Fecha Pasada -->
+<div id="manualModal" class="modal">
+    <div class="modal-content">
+        <h3 style="margin-top:0;">Registrar Fecha Pasada</h3>
+        
+        <label>Fecha:</label>
+        <input type="date" id="manualFechaInput">
+
+        <label>Hora de Ingreso (Opcional):</label>
+        <input type="time" id="manualIngresoInput">
+
+        <label>Hora de Salida (Opcional):</label>
+        <input type="time" id="manualSalidaInput">
+
+        <div class="modal-buttons">
+            <button style="background: #17a2b8;" onclick="guardarManual()">Guardar</button>
+            <button style="background: #6c757d;" onclick="cerrarModalManual()">Cancelar</button>
+        </div>
+    </div>
+</div>
+
 <script>
     let registros = JSON.parse(localStorage.getItem('asis_diario_12h')) || [];
     let fechaEnEdicion = null;
 
-    // Función auxiliar para convertir formato 24h a 12h (hh:mm:ss a/p. m.)
     function convertirA12h(hora24) {
         if (!hora24 || hora24 === '-') return '-';
-        // Si ya viene en formato de texto con AM/PM, retornarlo tal cual
         if (hora24.includes('M') || hora24.includes('m.')) return hora24;
 
         let partes = hora24.split(':');
@@ -86,13 +107,12 @@
         let ampm = h >= 12 ? 'p. m.' : 'a. m.';
         
         h = h % 12;
-        h = h ? h : 12; // la hora '0' debe ser '12'
+        h = h ? h : 12;
         
         let hStr = h < 10 ? '0' + h : h;
         return `${hStr}:${m}:${s} ${ampm}`;
     }
 
-    // Función inversa para pasar de 12h (input time) a texto legible
     function convertirInputA12h(horaInput) {
         if (!horaInput) return '-';
         let partes = horaInput.split(':');
@@ -107,10 +127,18 @@
         return `${hStr}:${m}:00 ${ampm}`;
     }
 
+    function formatearFechaDDMMYYYY(fechaStr) {
+        if (!fechaStr) return '';
+        let partes = fechaStr.split('-'); // Formato de input date es AAAA-MM-DD
+        if (partes.length === 3) {
+            return `${partes[2]}/${partes[1]}/${partes[0]}`;
+        }
+        return fechaStr;
+    }
+
     function registrar(tipo) {
         const ahora = new Date();
         const fecha = ahora.toLocaleDateString("es-PE", {timeZone: "America/Lima"});
-        // Obtenemos en formato 24h para luego transformarlo limpiamente a 12h
         const hora24 = ahora.toLocaleTimeString("es-PE", {timeZone: "America/Lima", hour12: false});
         const hora12 = convertirA12h(hora24);
 
@@ -130,16 +158,14 @@
     }
 
     function save() {
+        // Ordenar registros por fecha (opcional, manteniendo consistencia)
         localStorage.setItem('asis_diario_12h', JSON.stringify(registros));
         render();
     }
 
     function abrirModal(fecha) {
         fechaEnEdicion = fecha;
-        const reg = registros.find(r => r.fecha === fecha);
         document.getElementById('modalFechaTxt').innerText = "Fecha: " + fecha;
-        
-        // Limpiar o preparar input (los inputs tipo 'time' nativos manejan 24h para el selector, lo dejamos en blanco o predeterminado)
         document.getElementById('editHoraInput').value = '';
         document.getElementById('editModal').style.display = 'flex';
     }
@@ -153,7 +179,7 @@
         if (!fechaEnEdicion) return;
         const reg = registros.find(r => r.fecha === fechaEnEdicion);
         const tipoSeleccionado = document.getElementById('editTipo').value;
-        const horaInput = document.getElementById('editHoraInput').value; // Formato HH:MM (24h)
+        const horaInput = document.getElementById('editHoraInput').value;
 
         if (horaInput) {
             reg[tipoSeleccionado] = convertirInputA12h(horaInput);
@@ -162,6 +188,50 @@
         } else {
             alert("Por favor selecciona una hora válida.");
         }
+    }
+
+    function abrirModalManual() {
+        document.getElementById('manualFechaInput').value = '';
+        document.getElementById('manualIngresoInput').value = '';
+        document.getElementById('manualSalidaInput').value = '';
+        document.getElementById('manualModal').style.display = 'flex';
+    }
+
+    function cerrarModalManual() {
+        document.getElementById('manualModal').style.display = 'none';
+    }
+
+    function guardarManual() {
+        const fechaRaw = document.getElementById('manualFechaInput').value;
+        const ingresoRaw = document.getElementById('manualIngresoInput').value;
+        const salidaRaw = document.getElementById('manualSalidaInput').value;
+
+        if (!fechaRaw) {
+            alert("Por favor selecciona una fecha.");
+            return;
+        }
+
+        const fechaFormateada = formatearFechaDDMMYYYY(fechaRaw);
+        const ingreso12 = ingresoRaw ? convertirInputA12h(ingresoRaw) : '-';
+        const salida12 = salidaRaw ? convertirInputA12h(salidaRaw) : '-';
+
+        let index = registros.findIndex(r => r.fecha === fechaFormateada);
+
+        if (index !== -1) {
+            // Si la fecha ya existe, actualizamos los campos que se hayan rellenado
+            if (ingresoRaw) registros[index].ingreso = ingreso12;
+            if (salidaRaw) registros[index].salida = salida12;
+        } else {
+            // Si es una fecha nueva, la agregamos
+            registros.push({
+                fecha: fechaFormateada,
+                ingreso: ingreso12,
+                salida: salida12
+            });
+        }
+
+        save();
+        cerrarModalManual();
     }
 
     function eliminar(fecha) {
